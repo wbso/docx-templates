@@ -111,16 +111,16 @@ export async function extractQuery(
 
 type ReportOutput =
   | {
-      status: 'success';
-      report: Node;
-      images: Images;
-      links: Links;
-      htmls: Htmls;
-    }
+    status: 'success';
+    report: Node;
+    images: Images;
+    links: Links;
+    htmls: Htmls;
+  }
   | {
-      status: 'errors';
-      errors: Error[];
-    };
+    status: 'errors';
+    errors: Error[];
+  };
 
 export async function produceJsReport(
   data: ReportData | undefined,
@@ -155,16 +155,16 @@ const debugPrintNode = (node: Node) =>
   JSON.stringify(
     node._fTextNode
       ? {
-          _ifName: node._ifName,
-          _fTextNode: node._fTextNode,
-          _text: node?._text,
-        }
+        _ifName: node._ifName,
+        _fTextNode: node._fTextNode,
+        _text: node?._text,
+      }
       : {
-          _ifName: node._ifName,
-          _fTextNode: node._fTextNode,
-          _tag: node?._tag,
-          _attrs: node?._attrs,
-        }
+        _ifName: node._ifName,
+        _fTextNode: node._fTextNode,
+        _tag: node?._tag,
+        _attrs: node?._attrs,
+      }
   );
 
 export async function walkTemplate(
@@ -414,7 +414,7 @@ export async function walkTemplate(
           (newNode as TextNode)._text = result;
           logger.debug(
             `Inserted command result string into node. Updated node: ` +
-              debugPrintNode(newNode)
+            debugPrintNode(newNode)
           );
         } else {
           errors.push(...result);
@@ -684,6 +684,10 @@ export function getCommand(
 
   if (cmd === 'tte') {
     cmd = 'IMAGE tteFunc()';
+  } else if (cmd === 'qr1') {
+    cmd = 'IMAGE qr1Func()';
+  } else if (cmd === 'qr2') {
+    cmd = 'IMAGE qr2Func()';
   } else if (cmd[0] === '*') {
     const aliasName = cmd.slice(1).trim();
     if (!shorthands[aliasName])
@@ -795,8 +799,7 @@ const processEndForIf = (
   const curLoop = getCurLoop(ctx);
   if (!curLoop)
     throw new InvalidCommandError(
-      `Unexpected ${cmdName} outside of ${
-        isIf ? 'IF statement' : 'FOR loop'
+      `Unexpected ${cmdName} outside of ${isIf ? 'IF statement' : 'FOR loop'
       } context`,
       cmd
     );
@@ -1006,7 +1009,7 @@ const processLink = async (ctx: Context, linkPars: LinkPars) => {
   const link = node('w:hyperlink', { 'r:id': relId, 'w:history': '1' }, [
     node('w:r', {}, [
       textRunPropsNode ||
-        node('w:rPr', {}, [node('w:u', { 'w:val': 'single' })]),
+      node('w:rPr', {}, [node('w:u', { 'w:val': 'single' })]),
       node('w:t', {}, [newTextNode(label)]),
     ]),
   ]);
