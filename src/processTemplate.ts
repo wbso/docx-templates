@@ -25,6 +25,7 @@ import {
   NonTextNode,
 } from './types';
 import {
+  isError,
   CommandSyntaxError,
   InternalError,
   InvalidCommandError,
@@ -49,6 +50,7 @@ export function newContext(
     buffers: {
       'w:p': { text: '', cmds: '', fInsertedText: false },
       'w:tr': { text: '', cmds: '', fInsertedText: false },
+      'w:tc': { text: '', cmds: '', fInsertedText: false },
     },
     imageAndShapeIdIncrement,
     images: {},
@@ -61,6 +63,9 @@ export function newContext(
     fJump: false,
     shorthands: {},
     options,
+    // To verfiy we don't have a nested if within the same p or tr tag
+    pIfCheckMap: new Map(),
+    trIfCheckMap: new Map(),
   };
 }
 
@@ -167,6 +172,30 @@ const debugPrintNode = (node: Node) =>
       }
   );
 
+const findParentPorTrNode = (node: Node) => {
+  let parentNode = node._parent;
+  let resultNode = null;
+  while (parentNode != null && resultNode == null) {
+    const parentNodeTag = parentNode._fTextNode ? null : parentNode._tag;
+    if (parentNodeTag === 'w:p') {
+      // check also for w:tr tag
+      const grandParentNode =
+        parentNode._parent != null ? parentNode._parent._parent : null;
+      if (
+        grandParentNode != null &&
+        !grandParentNode._fTextNode &&
+        grandParentNode._tag === 'w:tr'
+      ) {
+        resultNode = grandParentNode;
+      } else {
+        resultNode = parentNode;
+      }
+    }
+    parentNode = parentNode._parent;
+  }
+  return resultNode;
+};
+
 export async function walkTemplate(
   data: ReportData | undefined,
   template: Node,
@@ -180,6 +209,8 @@ export async function walkTemplate(
   let deltaJump = 0;
   const errors: Error[] = [];
 
+  let loopCount = 0;
+  const maximumWalkingDepth = ctx.options?.maximumWalkingDepth || 1_000_000;
   while (true) {
     const curLoop = getCurLoop(ctx);
     let nextSibling: Node | null = null;
@@ -214,7 +245,21 @@ export async function walkTemplate(
       // Up
     } else {
       const parent = nodeIn._parent;
-      if (parent == null) break;
+      if (parent == null) {
+        logger.debug(
+          `=== parent is null, breaking after ${loopCount} loops...`
+        );
+        break;
+      } else if (loopCount > maximumWalkingDepth) {
+        // adding a emergency exit to avoid infit loops
+        logger.debug(
+          `=== parent is still not null after ${loopCount} loops, something must be wrong ...`,
+          debugPrintNode(parent)
+        );
+        throw new InternalError(
+          'infinite loop or massive dataset detected. Please review and try again'
+        );
+      }
       nodeIn = parent;
       ctx.level -= 1;
       move = 'UP';
@@ -235,16 +280,38 @@ export async function walkTemplate(
       let fRemoveNode = false;
       // Delete last generated output node if we're skipping nodes due to an empty FOR loop
       if (
-        (tag === 'w:p' || tag === 'w:tbl' || tag === 'w:tr') &&
+        (tag === 'w:p' ||
+          tag === 'w:tbl' ||
+          tag === 'w:tr' ||
+          tag === 'w:tc') &&
         isLoopExploring(ctx)
       ) {
         fRemoveNode = true;
         // Delete last generated output node if the user inserted a paragraph
         // (or table row) with just a command
-      } else if (tag === 'w:p' || tag === 'w:tr') {
+      } else if (tag === 'w:p' || tag === 'w:tr' || tag === 'w:tc') {
         const buffers = ctx.buffers[tag];
         fRemoveNode =
           buffers.text === '' && buffers.cmds !== '' && !buffers.fInsertedText;
+
+        // If the last generated output node is a table row, and it is set to be deleted,
+        // don't delete if it has exactly one nested row (i.e. within nested table)
+        if (tag === 'w:tr' && fRemoveNode) {
+          fRemoveNode =
+            nodeIn._children.filter(
+              child => !child._fTextNode && child._tag === 'w:tr'
+            ).length !== 1;
+        }
+
+        // If the last generated output node is a table column, and it is set to be deleted,
+        // don't delete if it has a table as a child
+        if (tag === 'w:tc' && fRemoveNode) {
+          fRemoveNode = !(
+            nodeOut._children.filter(
+              child => !child._fTextNode && child._tag === 'w:tbl'
+            ).length > 0
+          );
+        }
       }
       // Execute removal, if needed. The node will no longer be part of the output, but
       // the parent will be accessible from the child (so that we can still move up the tree)
@@ -291,9 +358,11 @@ export async function walkTemplate(
           if (captionNodes) {
             parent._children.push(...captionNodes);
           }
+
           // Prevent containing paragraph or table row from being removed
           ctx.buffers['w:p'].fInsertedText = true;
           ctx.buffers['w:tr'].fInsertedText = true;
+          ctx.buffers['w:tc'].fInsertedText = true;
         }
         delete ctx.pendingImageNode;
       }
@@ -311,9 +380,11 @@ export async function walkTemplate(
           linkNode._parent = parent;
           parent._children.pop();
           parent._children.push(linkNode);
+
           // Prevent containing paragraph or table row from being removed
           ctx.buffers['w:p'].fInsertedText = true;
           ctx.buffers['w:tr'].fInsertedText = true;
+          ctx.buffers['w:tc'].fInsertedText = true;
         }
         delete ctx.pendingLinkNode;
       }
@@ -331,9 +402,11 @@ export async function walkTemplate(
           htmlNode._parent = parent;
           parent._children.pop();
           parent._children.push(htmlNode);
+
           // Prevent containing paragraph or table row from being removed
           ctx.buffers['w:p'].fInsertedText = true;
           ctx.buffers['w:tr'].fInsertedText = true;
+          ctx.buffers['w:tc'].fInsertedText = true;
         }
         delete ctx.pendingHtmlNode;
       }
@@ -380,12 +453,13 @@ export async function walkTemplate(
 
       // Reset node buffers as needed if a `w:p` or `w:tr` is encountered
       const tag = nodeIn._fTextNode ? null : nodeIn._tag;
-      if (tag === 'w:p' || tag === 'w:tr') {
+      if (tag === 'w:p' || tag === 'w:tr' || tag === 'w:tc') {
         ctx.buffers[tag] = { text: '', cmds: '', fInsertedText: false };
       }
 
       // Clone input node and append to output tree
       const newNode: Node = cloneNodeWithoutChildren(nodeIn);
+
       newNode._parent = nodeOut;
       nodeOut._children.push(newNode);
 
@@ -435,6 +509,8 @@ export async function walkTemplate(
         deltaJump -= 1;
       }
     }
+
+    loopCount++;
   }
 
   if (ctx.gCntIf !== ctx.gCntEndIf) {
@@ -580,7 +656,7 @@ const processCmd: CommandProcessor = async (
           return '';
         }
         if (typeof result === 'object' && !Array.isArray(result)) {
-          const nerr = new ObjectCommandResultError(cmdRest);
+          const nerr = new ObjectCommandResultError(cmdRest, result);
           if (ctx.options.errorHandler != null) {
             result = await ctx.options.errorHandler(nerr, cmdRest);
           } else {
@@ -628,7 +704,7 @@ const processCmd: CommandProcessor = async (
           try {
             processImage(ctx, img);
           } catch (e) {
-            if (!(e instanceof Error)) throw e;
+            if (!isError(e)) throw e;
             throw new ImageError(e, cmd);
           }
         }
@@ -660,7 +736,7 @@ const processCmd: CommandProcessor = async (
     } else throw new CommandSyntaxError(cmd);
     return;
   } catch (err) {
-    if (!(err instanceof Error)) throw err;
+    if (!isError(err)) throw err;
     if (ctx.options.errorHandler != null) {
       return ctx.options.errorHandler(err);
     }
@@ -756,6 +832,40 @@ const processForIf = async (
   // Have we already seen this node or is it the start of a new FOR loop?
   const curLoop = getCurLoop(ctx);
   if (!(curLoop && curLoop.varName === varName)) {
+    // Check whether we already started a nested IF without and END-IF for this p or tr tag
+    if (isIf) {
+      const parentPorTrNode = findParentPorTrNode(node);
+      const parentPorTrNodeTag =
+        parentPorTrNode != null
+          ? parentPorTrNode._fTextNode
+            ? null
+            : parentPorTrNode._tag
+          : null;
+      if (parentPorTrNode != null) {
+        if (parentPorTrNodeTag === 'w:p') {
+          if (
+            ctx.pIfCheckMap.has(parentPorTrNode) &&
+            ctx.pIfCheckMap.get(parentPorTrNode) !== cmd
+          )
+            throw new InvalidCommandError(
+              'Invalid IF command nested into another IF command on the same line',
+              cmd
+            );
+          else ctx.pIfCheckMap.set(parentPorTrNode, cmd);
+        } else if (parentPorTrNodeTag === 'w:tr') {
+          if (
+            ctx.trIfCheckMap.has(parentPorTrNode) &&
+            ctx.trIfCheckMap.get(parentPorTrNode) !== cmd
+          )
+            throw new InvalidCommandError(
+              'Invalid IF command nested into another IF command on the same table row',
+              cmd
+            );
+          else ctx.trIfCheckMap.set(parentPorTrNode, cmd);
+        }
+      }
+    }
+
     const parentLoopLevel = ctx.loops.length - 1;
     const fParentIsExploring =
       parentLoopLevel >= 0 && ctx.loops[parentLoopLevel].idx === -1;
@@ -803,6 +913,20 @@ const processEndForIf = (
       } context`,
       cmd
     );
+
+  // Reset the if check flag for the corresponding p or tr parent node
+  const parentPorTrNode = findParentPorTrNode(node);
+  const parentPorTrNodeTag =
+    parentPorTrNode != null
+      ? parentPorTrNode._fTextNode
+        ? null
+        : parentPorTrNode._tag
+      : null;
+  if (parentPorTrNodeTag === 'w:p') {
+    ctx.pIfCheckMap.delete(<Node>parentPorTrNode);
+  } else if (parentPorTrNodeTag === 'w:tr') {
+    ctx.trIfCheckMap.delete(<Node>parentPorTrNode);
+  }
 
   // First time we visit an END-IF node, we assign it the arbitrary name
   // generated when the IF was processed
@@ -854,13 +978,13 @@ const imageToContext = (ctx: Context, img: Image) => {
 function validateImage(img: Image) {
   if (
     !(
-      img.data instanceof Buffer ||
+      img.data instanceof Uint8Array ||
       img.data instanceof ArrayBuffer ||
       typeof img.data === 'string'
     )
   ) {
     throw new Error(
-      'image .data property needs to be provided as Buffer, ArrayBuffer, or as a base64-encoded string'
+      'image .data property needs to be provided as Uint8Array (e.g. Buffer), ArrayBuffer, or as a base64-encoded string'
     );
   }
   if (!ImageExtensions.includes(img.extension)) {
@@ -1029,7 +1153,7 @@ const processHtml = async (ctx: Context, data: string) => {
 // ==========================================
 // Helpers
 // ==========================================
-const BufferKeys = ['w:p', 'w:tr'] as const;
+const BufferKeys = ['w:p', 'w:tr', 'w:tc'] as const;
 const appendTextToTagBuffers = (
   text: string,
   ctx: Context,

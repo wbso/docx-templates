@@ -44,9 +44,9 @@ type RunJSFunc = (o: { sandbox: SandBox; ctx: Context }) => {
 
 export type UserOptions = {
   /**
-   * Docx file template as a NodeJS Buffer or Buffer-like object in Browsers.
+   * Docx file template as a Uint8Array (or e.g. ArrayBuffer or NodeJS Buffer).
    */
-  template: Buffer;
+  template: Uint8Array;
   /**
    * Object of data to be injected or a (async) function that resolves to the data. The function gets as an argument the contents of the QUERY command as a string.
    */
@@ -118,6 +118,15 @@ export type UserOptions = {
    * (Default: false)
    */
   processLineBreaksAsNewText?: boolean;
+
+  /**
+   * Maximum loop iterations allowed when walking through the template.
+   * You can increase this to generate reports with large amount of FOR loop elements.
+   * Tip: You can disable infinite loop protection by using the `Infinity` constant.
+   * This may be useful if you implement a process timeout instead.
+   * (Default: 1,000,000)
+   */
+  maximumWalkingDepth?: number;
 };
 
 export type CreateReportOptions = {
@@ -132,6 +141,7 @@ export type CreateReportOptions = {
   errorHandler: ErrorHandler | null;
   fixSmartQuotes: boolean;
   processLineBreaksAsNewText: boolean;
+  maximumWalkingDepth?: number;
 };
 
 export type SandBox = {
@@ -151,6 +161,7 @@ export type Context = {
   buffers: {
     'w:p': BufferStatus;
     'w:tr': BufferStatus;
+    'w:tc': BufferStatus;
   };
   pendingImageNode?: { image: NonTextNode; caption?: NonTextNode[] };
   imageAndShapeIdIncrement: number;
@@ -168,6 +179,10 @@ export type Context = {
   options: CreateReportOptions;
   jsSandbox?: SandBox;
   textRunPropsNode?: NonTextNode;
+
+  // To verfiy we don't have a nested if within the same p or tr tag
+  pIfCheckMap: Map<Node, string>;
+  trIfCheckMap: Map<Node, string>;
 };
 
 export type Images = { [id: string]: Image };
@@ -181,7 +196,7 @@ export const ImageExtensions = [
 type ImageExtension = (typeof ImageExtensions)[number];
 export type Image = {
   extension: ImageExtension;
-  data: Buffer | ArrayBuffer | string;
+  data: ArrayBuffer | string;
 };
 export type Links = { [id: string]: Link };
 type Link = { url: string };

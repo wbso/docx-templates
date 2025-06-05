@@ -53,11 +53,18 @@ type XmlOptions = {
   literalXmlDelimiter: string;
 };
 
-const buildXml = (node: Node, options: XmlOptions, indent: string = '') => {
-  let xml = indent.length
+function buildXml(
+  node: Node,
+  options: XmlOptions,
+  indent: string = ''
+): Buffer {
+  const xml = indent.length
     ? ''
     : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
-  if (node._fTextNode) xml += sanitizeText(node._text, options);
+
+  const xmlBuffers = [Buffer.from(xml, 'utf-8')];
+  if (node._fTextNode)
+    xmlBuffers.push(Buffer.from(sanitizeText(node._text, options)));
   else {
     let attrs = '';
     const nodeAttrs = node._attrs;
@@ -66,19 +73,19 @@ const buildXml = (node: Node, options: XmlOptions, indent: string = '') => {
     });
     const fHasChildren = node._children.length > 0;
     const suffix = fHasChildren ? '' : '/';
-    xml += `\n${indent}<${node._tag}${attrs}${suffix}>`;
+    xmlBuffers.push(Buffer.from(`\n${indent}<${node._tag}${attrs}${suffix}>`));
     let fLastChildIsNode = false;
     node._children.forEach(child => {
-      xml += buildXml(child, options, `${indent}  `);
+      xmlBuffers.push(buildXml(child, options, `${indent}  `));
       fLastChildIsNode = !child._fTextNode;
     });
     if (fHasChildren) {
       const indent2 = fLastChildIsNode ? `\n${indent}` : '';
-      xml += `${indent2}</${node._tag}>`;
+      xmlBuffers.push(Buffer.from(`${indent2}</${node._tag}>`));
     }
   }
-  return xml;
-};
+  return Buffer.concat(xmlBuffers);
+}
 
 const sanitizeText = (str: string, options: XmlOptions) => {
   let out = '';

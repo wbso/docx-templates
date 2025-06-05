@@ -1,11 +1,4 @@
-import {
-  zipLoad,
-  zipGetText,
-  zipSetText,
-  zipSetBinary,
-  zipSetBase64,
-  zipSave,
-} from './zip';
+import { zipLoad, zipGetText, zipSetText, zipSave } from './zip';
 import { parseXml, buildXml } from './xml';
 import preprocessTemplate from './preprocessTemplate';
 import {
@@ -39,7 +32,7 @@ const CONTENT_TYPES_PATH = '[Content_Types].xml' as const;
 const TEMPLATE_PATH = 'word' as const;
 const XML_FILE_REGEX = new RegExp(`${TEMPLATE_PATH}\\/[^\\/]+\\.xml`);
 
-export async function parseTemplate(template: Buffer) {
+export async function parseTemplate(template: ArrayBuffer) {
   logger.debug('Unzipping...');
   const zip = await zipLoad(template);
 
@@ -165,6 +158,7 @@ async function createReport(
       options.processLineBreaksAsNewText == null
         ? false
         : options.processLineBreaksAsNewText,
+    maximumWalkingDepth: options.maximumWalkingDepth,
   };
   const xmlOptions = { literalXmlDelimiter };
 
@@ -221,7 +215,7 @@ async function createReport(
 
   logger.debug('Converting report to XML...');
   const reportXml = buildXml(report1, xmlOptions);
-  if (_probe === 'XML') return reportXml;
+  if (_probe === 'XML') return reportXml.toString('utf-8');
   logger.debug('Writing report...');
   zipSetText(zip, `${TEMPLATE_PATH}/${mainDocument}`, reportXml);
 
@@ -266,8 +260,11 @@ async function createReport(
     const ensureContentType = (extension: string, contentType: string) => {
       const children = contentTypes._children;
       if (
-        children.filter(o => !o._fTextNode && o._attrs.Extension === extension)
-          .length
+        children.filter(
+          o =>
+            !o._fTextNode &&
+            o._attrs.Extension?.toLowerCase() === extension?.toLowerCase()
+        ).length
       ) {
         return;
       }
@@ -319,7 +316,7 @@ async function createReport(
  * @param delimiter the command delimiter (defaults to ['+++', '+++'])
  */
 export async function listCommands(
-  template: Buffer,
+  template: ArrayBuffer,
   delimiter?: string | [string, string]
 ): Promise<CommandSummary[]> {
   const opts: CreateReportOptions = {
@@ -371,7 +368,7 @@ export async function listCommands(
  * Extract metadata from a document, such as the number of pages or words.
  * @param template the docx template as a Buffer-like object
  */
-export async function getMetadata(template: Buffer) {
+export async function getMetadata(template: ArrayBuffer) {
   const app_xml_path = `docProps/app.xml`;
   const core_xml_path = `docProps/core.xml`;
   const zip = await zipLoad(template);
@@ -394,7 +391,7 @@ export async function getMetadata(template: Buffer) {
     return;
   }
 
-  const numberize = (a: any): number | undefined => {
+  const numberize = (a: unknown): number | undefined => {
     const c = Number(a);
     if (Number.isFinite(c)) return c;
     return;
@@ -477,9 +474,9 @@ const processImages = async (
     logger.debug(`Writing image ${imageId} (${imgName})...`);
     const imgPath = `${TEMPLATE_PATH}/media/${imgName}`;
     if (typeof imgData === 'string') {
-      zipSetBase64(zip, imgPath, imgData);
+      zip.file(imgPath, imgData, { base64: true });
     } else {
-      zipSetBinary(zip, imgPath, imgData);
+      zip.file(imgPath, imgData, { binary: true });
     }
     addChild(
       rels,
@@ -549,7 +546,7 @@ const processHtmls = async (
       logger.debug(`Writing html ${htmlId} (${htmlName})...`);
       const htmlPath = `${TEMPLATE_PATH}/${htmlName}`;
       htmlFiles.push(`/${htmlPath}`);
-      zipSetText(zip, htmlPath, htmlData);
+      zipSetText(zip, htmlPath, Buffer.from(htmlData));
       addChild(
         rels,
         newNonTextNode('Relationship', {

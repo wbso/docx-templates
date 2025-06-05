@@ -132,6 +132,15 @@ const report = await createReport({
    * Defaults to false.
    */
   fixSmartQuotes: false;
+
+  /**
+   * Maximum loop iterations allowed when walking through the template.
+   * You can increase this to generate reports with large amount of FOR loop elements.
+   * Tip: You can disable infinite loop protection by using the `Infinity` constant.
+   * This may be useful if you implement a process timeout instead.
+   * (Default: 1,000,000)
+   */
+  maximumWalkingDepth: 1_000_000;
 });
 ```
 
@@ -242,6 +251,65 @@ When choosing a delimiter, take care not to introduce conflicts with JS syntax, 
 ## Supported commands
 Currently supported commands are defined below.
 
+### Insert data with the `INS` command ( or using `=`, or nothing at all)
+
+Inserts the result of a given JavaScript snippet as follows.
+
+Using code like this:
+```js
+ const report = await createReport({
+    template,
+    data: { name: 'John', surname: 'Appleseed' },
+    cmdDelimiter: ['+++', '+++'],
+  });
+```
+And a template like this:
+
+```
++++name+++ +++surname+++
+```
+
+Will produce a result docx file that looks like this:
+
+```
+John Appleseed
+```
+
+Alternatively, you can use the more explicit `INS` (insert) command syntax.
+```
++++INS name+++ +++INS surname+++
+```
+
+Note that the last evaluated expression is inserted into the document, so you can include more complex code if you wish:
+
+```
++++INS
+const a = Math.random();
+const b = Math.round((a - 0.5) * 20);
+`A number between -10 and 10: ${b}.`
++++
+```
+
+You can also use `=` as shorthand notation instead of `INS`:
+
+```
++++= name+++ +++= surname+++
+```
+
+Even shorter (and with custom `cmdDelimiter: ['{', '}']`):
+
+```
+{name} {surname}
+```
+
+You can also access functions in the `additionalJsContext` parameter to `createReport()`, which may even return a Promise. The resolved value of the Promise will be inserted in the document.
+
+Use JavaScript's ternary operator to implement an _if-else_ structure:
+
+```
++++= $details.year != null ? `(${$details.year})` : ''+++
+```
+
 ### `QUERY`
 
 You can use GraphQL, SQL, whatever you want: the query will be passed unchanged to your `data` query resolver.
@@ -268,47 +336,6 @@ const data = {
     people: [{ name: 'John', since: 2015 }, { name: 'Robert', since: 2010 }],
   },
 };
-```
-
-### `INS` (`=`, or nothing at all)
-
-Inserts the result of a given JavaScript snippet:
-
-```
-+++INS project.name+++ (+++INS project.details.year+++)
-or...
-+++INS `${project.name} (${$details.year})`+++
-```
-
-Note that the last evaluated expression is inserted into the document, so you can include more complex code if you wish:
-
-```
-+++INS
-const a = Math.random();
-const b = Math.round((a - 0.5) * 20);
-`A number between -10 and 10: ${b}.`
-+++
-```
-
-You can also use this shorthand notation:
-
-```
-+++= project.name+++ (+++= project.details.year+++)
-+++= `${project.name} (${$details.year})`+++
-```
-
-Even shorter (and with custom `cmdDelimiter: ['{', '}']`):
-
-```
-{project.name} ({project.details.year})
-```
-
-You can also access functions in the `additionalJsContext` parameter to `createReport()`, which may even return a Promise. The resolved value of the Promise will be inserted in the document.
-
-Use JavaScript's ternary operator to implement an _if-else_ structure:
-
-```
-+++= $details.year != null ? `(${$details.year})` : ''+++
 ```
 
 ### `EXEC` (`!`)
@@ -476,6 +503,22 @@ Since JavaScript expressions are supported, you can for example filter the loop 
 ----------------------------------------------------------
 ```
 
+And let you dynamically generate columns:
+
+```
++-------------------------------+--------------------+------------------------+
+| +++ FOR row IN rows+++        |                    |                        |
++===============================+====================+========================+
+| +++ FOR column IN columns +++ | +++INS $row+++     | +++ END-FOR column +++ |
+|                               |                    |                        |
+|                               | Some cell content  |                        |
+|                               |                    |                        |
+|                               | +++INS $column+++  |                        |
++-------------------------------+--------------------+------------------------+
+| +++ END-FOR row+++            |                    |                        |
++-------------------------------+--------------------+------------------------+
+```
+
 Finally, you can nest loops (this example assumes a different data set):
 
 ```
@@ -580,6 +623,7 @@ ImageError
 InternalError
 TemplateParseError
 IncompleteConditionalStatementError // thrown when an IF-statement has no corresponding END-IF command
+UnterminatedForLoopError // thrown when a `FOR` loop is not properly terminated with an `END-FOR`
 ```
 
 ## Custom error handler

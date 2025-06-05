@@ -423,7 +423,7 @@ it('010: can inject an image in a document that already contains images inserted
   `);
 
   const reportB = await createReport({
-    template: Buffer.from(reportA),
+    template: reportA,
     cmdDelimiter: '---',
     data: {
       injectImg: () => ({
@@ -471,4 +471,36 @@ it('011 correctly inserts the optional image caption', async () => {
     },
   };
   expect(await createReport(opts, 'XML')).toMatchSnapshot();
+});
+
+it('can inject image in document that already contained image with same extension but uppercase', async () => {
+  const template = await fs.promises.readFile(
+    path.join(__dirname, 'fixtures', 'existingUppercaseJPEGExtension.docx')
+  );
+  const buff = await fs.promises.readFile(
+    path.join(__dirname, 'fixtures', 'sample.jpg')
+  );
+
+  const report = await createReport({
+    template,
+    cmdDelimiter: '+++',
+    data: {
+      injectImg: () => ({
+        width: 6,
+        height: 6,
+        data: buff,
+        extension: '.jpg',
+      }),
+    },
+  });
+
+  const jsZip = await JSZip.loadAsync(report);
+
+  const contentType = await jsZip.file('[Content_Types].xml')?.async('string');
+
+  expect(contentType).toBeDefined();
+  expect(contentType).toMatchSnapshot();
+
+  // For easy testing purpose
+  // fs.writeFileSync('output.docx', report);
 });
