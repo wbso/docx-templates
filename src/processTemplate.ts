@@ -582,7 +582,9 @@ const processText = async (
   if (text == null || text === '') return '';
   const segments = text
     .split(cmdDelimiter[0])
-    .map(s => s.split(cmdDelimiter[1]))
+    .map((s, i) =>
+      i === 0 && !ctx.fCmd ? [s] : s.split(cmdDelimiter[1])
+    )
     .reduce((x, y) => x.concat(y));
   let outText = '';
   const errors: Error[] = [];
